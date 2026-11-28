@@ -303,7 +303,10 @@ def training_report(tb_writer, iteration, scalar_stats, tensor_stats, testing_it
                     tb_writer.add_scalar(config['name'] + '/loss_viewpoint - psnr', psnr_test, iteration)
 
         if tb_writer:
-            tb_writer.add_histogram("test/opacity_histogram", scene.gaussians.get_opacity, iteration)
+            try:
+                tb_writer.add_histogram("test/opacity_histogram", scene.gaussians.get_opacity, iteration)
+            except Exception:
+                print('Failed to write to tensorboard')
             tb_writer.add_scalar('test/points_total', scene.gaussians.get_xyz.shape[0], iteration)
         torch.cuda.empty_cache()
 
