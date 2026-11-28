@@ -23,6 +23,11 @@ def convert_filename(filename):
     new_filename = f'cam_{cam_id}/{frame}.png'
     return new_filename
 
+def _run_colmap_cmd(cmd):
+    exit_code = os.system(cmd)
+    if exit_code != 0:
+        raise RuntimeError(f'COLMAP command failed with exit code {exit_code}: {cmd}')
+
 def run_colmap_waymo(result):    
     model_path = cfg.model_path
     data_path = cfg.source_path
@@ -109,7 +114,7 @@ def run_colmap_waymo(result):
             cv2.imwrite(new_mask_filename, flip_mask)
     
     # https://colmap.github.io/faq.html#mask-image-regions
-    os.system(f'colmap feature_extractor \
+    _run_colmap_cmd(f'colmap feature_extractor \
             --ImageReader.mask_path {mask_images_dir} \
             --ImageReader.camera_model SIMPLE_PINHOLE  \
             --ImageReader.single_camera_per_folder 1 \
@@ -256,12 +261,12 @@ def run_colmap_waymo(result):
     with open(rigid_config_path, "w+") as f:
         json.dump([cam_rigid], f, indent=4)   
 
-    os.system(f'colmap exhaustive_matcher \
+    _run_colmap_cmd(f'colmap exhaustive_matcher \
             --database_path {colmap_dir}/database.db')
 
     triangulated_dir = os.path.join(colmap_dir, 'triangulated/sparse/model')
     os.makedirs(triangulated_dir, exist_ok=True)
-    os.system(f'colmap point_triangulator \
+    _run_colmap_cmd(f'colmap point_triangulator \
         --database_path {colmap_dir}/database.db \
         --image_path {train_images_dir} \
         --input_path {model_dir} \
@@ -280,7 +285,7 @@ def run_colmap_waymo(result):
     
     if cfg.data.use_colmap_pose:
         # May lead to unstable results when refining relative poses
-        os.system(f'colmap rig_bundle_adjuster \
+        _run_colmap_cmd(f'colmap rig_bundle_adjuster \
                 --input_path {triangulated_dir} \
                 --output_path {triangulated_dir} \
                 --rig_config_path {rigid_config_path} \
