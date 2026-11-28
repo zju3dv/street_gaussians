@@ -202,6 +202,9 @@ class GaussianModelActor(GaussianModel):
         self.tensor_dict = dict()  
             
     def densify_and_prune(self, max_grad, min_opacity, prune_big_points):
+        if self.get_xyz.shape[0] == 0:
+            return self.scalar_dict, self.tensor_dict
+
         if not (self.random_initialization or self.deformable):
             max_grad = cfg.optim.get('densify_grad_threshold_obj', max_grad)
             if cfg.optim.get('densify_grad_abs_obj', False):
@@ -219,8 +222,14 @@ class GaussianModelActor(GaussianModel):
         self.densify_and_clone(grads, max_grad, extent)
         self.densify_and_split(grads, max_grad, extent)
 
+        if self.get_xyz.shape[0] == 0:
+            self.xyz_gradient_accum = torch.zeros((0, 2), device="cuda")
+            self.denom = torch.zeros((0, 1), device="cuda")
+            self.max_radii2D = torch.zeros((0,), device="cuda")
+            return self.scalar_dict, self.tensor_dict
+
         # Prune points below opacity
-        prune_mask = (self.get_opacity < min_opacity).squeeze()
+        prune_mask = (self.get_opacity < min_opacity).squeeze(-1)
         
         if prune_big_points:
             # Prune big points in world space
@@ -241,8 +250,8 @@ class GaussianModelActor(GaussianModel):
             samples_xyz = torch.matmul(rots, samples.unsqueeze(-1)).squeeze(-1) + origins # [N, M, 3]                    
             num_gaussians = self.get_xyz.shape[0]
             points_inside_box = torch.logical_and(
-                torch.all((samples_xyz >= self.min_xyz).view(num_gaussians, -1), dim=-1),
-                torch.all((samples_xyz <= self.max_xyz).view(num_gaussians, -1), dim=-1),
+                torch.all((samples_xyz >= self.min_xyz).view(num_gaussians, repeat_num * 3), dim=-1),
+                torch.all((samples_xyz <= self.max_xyz).view(num_gaussians, repeat_num * 3), dim=-1),
             )
             points_outside_box = torch.logical_not(points_inside_box)           
             
