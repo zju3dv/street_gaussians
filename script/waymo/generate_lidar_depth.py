@@ -41,8 +41,13 @@ def generate_lidar_depth(datadir):
     
     
     pointcloud_path = os.path.join(datadir, 'pointcloud.npz')
-    pts3d_dict = np.load(pointcloud_path, allow_pickle=True)['pointcloud'].item()
-    pts2d_dict = np.load(pointcloud_path, allow_pickle=True)['camera_projection'].item()  
+    with np.load(pointcloud_path, allow_pickle=True) as pointcloud_data:
+        pts3d_dict = pointcloud_data['pointcloud'].item()
+        pts2d_dict = (
+            pointcloud_data['camera_projection'].item()
+            if 'camera_projection' in pointcloud_data
+            else None
+        )
     
     extrinsics, intrinsics = load_calibration(datadir)
     for image_filename in tqdm(image_files):
@@ -57,33 +62,55 @@ def generate_lidar_depth(datadir):
         depth_vis_path = os.path.join(save_dir, f'{os.path.basename(image_filename).split(".")[0]}.png')
         
         raw_3d = pts3d_dict[frame]
-        raw_2d = pts2d_dict[frame]
-            
-        num_pts = raw_3d.shape[0]
-        pts_idx = np.arange(num_pts)
-        pts_idx = np.tile(pts_idx[..., None], (1, 2)).reshape(-1) # (num_pts * 2)
-        raw_2d = raw_2d.reshape(-1, 3) # (num_pts * 2, 3)
-        mask = (raw_2d[:, 0] == cam)
-        
-        points_xyz = raw_3d[pts_idx[mask]]
-        points_xyz = np.concatenate([points_xyz, np.ones_like(points_xyz[..., :1])], axis=-1)
-
         c2w = extrinsics[cam]
         w2c = np.linalg.inv(c2w)
-        points_xyz_cam = points_xyz @ w2c.T
-        points_depth = points_xyz_cam[..., 2]
 
-        valid_mask = points_depth > 0.
-        
-        points_xyz_pixel = raw_2d[mask][:, 1:3]
-        points_coord = points_xyz_pixel[valid_mask].round().astype(np.int32)
+        if pts2d_dict is not None:
+            raw_2d = pts2d_dict[frame]
+
+            num_pts = raw_3d.shape[0]
+            pts_idx = np.arange(num_pts)
+            pts_idx = np.tile(pts_idx[..., None], (1, 2)).reshape(-1) # (num_pts * 2)
+            raw_2d = raw_2d.reshape(-1, 3) # (num_pts * 2, 3)
+            mask = (raw_2d[:, 0] == cam)
+
+            points_xyz = raw_3d[pts_idx[mask]]
+            points_xyz = np.concatenate([points_xyz, np.ones_like(points_xyz[..., :1])], axis=-1)
+
+            points_xyz_cam = points_xyz @ w2c.T
+            points_depth = points_xyz_cam[..., 2]
+
+            valid_mask = points_depth > 0.
+
+            points_xyz_pixel = raw_2d[mask][:, 1:3]
+            points_coord = points_xyz_pixel[valid_mask].round().astype(np.int32)
+            points_depth_valid = points_depth[valid_mask]
+        else:
+            points_xyz = np.concatenate([raw_3d, np.ones_like(raw_3d[..., :1])], axis=-1)
+            points_xyz_cam = points_xyz @ w2c.T
+            points_depth = points_xyz_cam[..., 2]
+            positive_depth = points_depth > 0.
+
+            pts_cam_pos = points_xyz_cam[positive_depth, :3]
+            points_depth_pos = points_depth[positive_depth]
+            points_uv_hom = pts_cam_pos @ intrinsics[cam].T
+            points_uv = points_uv_hom[:, :2] / points_uv_hom[:, 2:3]
+            in_bounds = (
+                (points_uv[:, 0] >= 0)
+                & (points_uv[:, 0] < w)
+                & (points_uv[:, 1] >= 0)
+                & (points_uv[:, 1] < h)
+            )
+            points_coord = points_uv[in_bounds].round().astype(np.int32)
+            points_depth_valid = points_depth_pos[in_bounds]
+
         points_coord[:, 0] = np.clip(points_coord[:, 0], 0, w-1)
         points_coord[:, 1] = np.clip(points_coord[:, 1], 0, h-1)
         
         depth = (np.ones((h, w)) * np.finfo(np.float32).max).reshape(-1)
         u, v = points_coord[:, 0], points_coord[:, 1]
         indices = v * w + u
-        np.minimum.at(depth, indices, points_depth[valid_mask])
+        np.minimum.at(depth, indices, points_depth_valid)
         depth[depth >= np.finfo(np.float32).max - 1e-5] = 0
         valid_depth_pixel = (depth != 0)
         valid_depth_value = depth[valid_depth_pixel]
